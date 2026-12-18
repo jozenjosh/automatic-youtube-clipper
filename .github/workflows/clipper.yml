@@ -1,0 +1,39 @@
+name: Automatic YouTube Clipper
+
+on:
+  workflow_dispatch:
+
+jobs:
+  clip-videos:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Get project files
+        uses: actions/checkout@v4
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install requirements
+        run: |
+          pip install -r requirements.txt
+
+      - name: Run clipping agent
+        env:
+          CHANNEL_URL: ${{ vars.CHANNEL_URL }}
+        run: |
+          python clipper.py
+
+      - name: Save downloaded videos
+        uses: actions/upload-artifact@v4
+        with:
+          name: downloaded-videos
+          path: downloads/
+          if-no-files-found: warn
