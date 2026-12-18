@@ -2,6 +2,11 @@ name: Automatic YouTube Clipper
 
 on:
   workflow_dispatch:
+    inputs:
+      video_url:
+        description: "Paste one YouTube video link"
+        required: true
+        type: string
 
 jobs:
   clip:
@@ -14,25 +19,18 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-
-      - name: Install FFmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          python-version: "3.11"
 
       - name: Install requirements
-        run: pip install -r requirements.txt
+        run: pip install requests
 
-      - name: Run clipper
+      - name: Generate clips
         env:
-          CHANNEL_URL: ${{ vars.CHANNEL_URL }}
-          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
-          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          VIDEO_URL: ${{ inputs.video_url }}
+          CLIPSDK_API_KEY: ${{ secrets.CLIPSDK_API_KEY }}
         run: python clipper.py
 
-      - name: Save output
+      - name: Save finished clips
         uses: actions/upload-artifact@v4
         with:
           name: clipped-videos
