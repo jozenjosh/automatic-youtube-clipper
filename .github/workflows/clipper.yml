@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
 
 jobs:
-  clip-videos:
+  clip:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Get project files
+      - name: Download repository
         uses: actions/checkout@v4
 
-      - name: Install Python
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -22,18 +22,18 @@ jobs:
           sudo apt-get install -y ffmpeg
 
       - name: Install requirements
-        run: |
-          pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
-      - name: Run clipping agent
+      - name: Run clipper
         env:
           CHANNEL_URL: ${{ vars.CHANNEL_URL }}
-        run: |
-          python clipper.py
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+        run: python clipper.py
 
-      - name: Save downloaded videos
+      - name: Save output
         uses: actions/upload-artifact@v4
         with:
-          name: downloaded-videos
+          name: clipped-videos
           path: downloads/
-          if-no-files-found: warn
