@@ -1,4 +1,0 @@
-yt-dlp
-faster-whisper
-ffmpeg-python
-google-api-python-client
