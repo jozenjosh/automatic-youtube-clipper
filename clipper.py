@@ -1,10 +1,10 @@
 import os
 import re
 import json
+import requests
 import subprocess
 from pathlib import Path
 
-import yt_dlp
 import whisper
 
 from google.oauth2.credentials import Credentials
@@ -12,15 +12,16 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
 # SETTINGS
-SOURCE_CHANNEL = "@MrBeast"
-START_INDEX = int(os.getenv("START_INDEX", "1"))
+SEARCH_TERM = os.getenv("SEARCH_TERM", "nature")
 MAX_VIDEOS = int(os.getenv("MAX_VIDEOS", "1"))
 CLIPS_PER_VIDEO = 5
 
 DOWNLOADS = Path("downloads")
 DOWNLOADS.mkdir(exist_ok=True)
 
-# GOOGLE YOUTUBE AUTHENTICATION
+API = "https://commons.wikimedia.org/w/api.php"
+
+# YOUTUBE AUTHENTICATION
 credentials = Credentials(
     token=None,
     refresh_token=os.environ["GOOGLE_REFRESH_TOKEN"],
@@ -32,60 +33,100 @@ credentials = Credentials(
 
 youtube = build("youtube", "v3", credentials=credentials)
 
-print("Loading Whisper speech recognition...")
+print("Loading Whisper...")
 model = whisper.load_model("base")
 
 
-def get_videos():
-    channel_url = f"https://www.youtube.com/{SOURCE_CHANNEL}/videos"
-
-    options = {
-        "extract_flat": True,
-        "quiet": True,
-        "ignoreerrors": True
+def search_videos():
+    params = {
+        "action": "query",
+        "list": "search",
+        "srsearch": f"filemime:video {SEARCH_TERM}",
+        "srnamespace": 6,
+        "srlimit": MAX_VIDEOS,
+        "format": "json"
     }
 
-    with yt_dlp.YoutubeDL(options) as ydl:
-        info = ydl.extract_info(channel_url, download=False)
+    response = requests.get(API, params=params, timeout=60)
+    response.raise_for_status()
 
-    entries = info.get("entries", [])
+    results = response.json()["query"]["search"]
 
-    videos = [
-        entry for entry in entries
-        if entry and entry.get("id")
-    ]
+    videos = []
 
-    start = START_INDEX - 1
+    for result in results:
+        title = result["title"]
 
-    return videos[start:start + MAX_VIDEOS]
+        params = {
+            "action": "query",
+            "titles": title,
+            "prop": "imageinfo",
+            "iiprop": "url|extmetadata",
+            "format": "json"
+        }
+
+        data = requests.get(API, params=params, timeout=60)
+        data.raise_for_status()
+
+        pages = data.json()["query"]["pages"]
+
+        for page in pages.values():
+            info = page.get("imageinfo", [{}])[0]
+            metadata = info.get("extmetadata", {})
+
+            license_name = metadata.get(
+                "LicenseShortName", {}
+            ).get("value", "")
+
+            allowed = [
+                "CC0",
+                "CC BY",
+                "CC BY-SA",
+                "Public domain"
+            ]
+
+            if not any(x.lower() in license_name.lower()
+                       for x in allowed):
+                continue
+
+            url = info.get("url", "")
+
+            if not url.lower().endswith(
+                (".mp4", ".webm", ".ogv", ".mov")
+            ):
+                continue
+
+            videos.append({
+                "title": title,
+                "url": url,
+                "license": license_name,
+                "artist": metadata.get(
+                    "Artist", {}
+                ).get("value", "Unknown"),
+                "credit": metadata.get(
+                    "Credit", {}
+                ).get("value", "")
+            })
+
+    return videos
 
 
-def download_video(video_id):
-    url = f"https://www.youtube.com/watch?v={video_id}"
+def download_video(video, number):
+    filename = DOWNLOADS / f"source_{number}.mp4"
 
-    options = {
-        "format": "best[ext=mp4]/best",
-        "outtmpl": str(DOWNLOADS / f"{video_id}.%(ext)s"),
-        "merge_output_format": "mp4",
-        "quiet": True
-    }
+    response = requests.get(
+        video["url"],
+        timeout=300
+    )
+    response.raise_for_status()
 
-    with yt_dlp.YoutubeDL(options) as ydl:
-        info = ydl.extract_info(url, download=True)
-        filename = Path(ydl.prepare_filename(info))
+    with open(filename, "wb") as file:
+        file.write(response.content)
 
-    mp4_file = filename.with_suffix(".mp4")
-
-    if mp4_file.exists():
-        return mp4_file
-
-    if filename.exists():
-        return filename
-
-    raise FileNotFoundError("Downloaded video not found")
+    return filename
 
 
-def create_clips(video_file, video_id):
+def create_clips(video_file, number):
     print("Transcribing video...")
 
     result = model.transcribe(str(video_file))
@@ -93,57 +134,50 @@ def create_clips(video_file, video_id):
 
     duration = result["segments"][-1]["end"]
 
-    candidates = []
+    clips = []
 
-    for segment in segments:
-        start = max(0, segment["start"] - 10)
-        end = min(duration, start + 45)
+    for i in range(CLIPS_PER_VIDEO):
+        start = i * (duration / CLIPS_PER_VIDEO)
+        end = min(start + 40, duration)
 
-        if end - start >= 20:
-            text = segment["text"].strip()
+        if end - start < 15:
+            continue
 
-            candidates.append({
-                "start": start,
-                "end": end,
-                "text": text
-            })
-
-    candidates = candidates[:CLIPS_PER_VIDEO]
-
-    created = []
-
-    for number, clip in enumerate(candidates, 1):
-        output = DOWNLOADS / f"{video_id}_clip_{number}.mp4"
+        output = DOWNLOADS / f"clip_{number}_{i+1}.mp4"
 
         command = [
-            "ffmpeg",
-            "-y",
-            "-ss", str(clip["start"]),
+            "ffmpeg", "-y",
+            "-ss", str(start),
             "-i", str(video_file),
-            "-t", str(clip["end"] - clip["start"]),
+            "-t", str(end - start),
             "-vf",
             "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
             "-c:v", "libx264",
             "-preset", "ultrafast",
             "-c:a", "aac",
-            "-b:a", "128k",
             str(output)
         ]
 
         subprocess.run(command, check=True)
 
-        created.append(output)
+        clips.append(output)
 
-    return created
+    return clips
 
 
-def upload_private(video_file):
-    title = video_file.stem.replace("_", " ")
+def upload_private(filename, video):
+    description = (
+        f"Source: {video['title']}\n"
+        f"Creator: {video['artist']}\n"
+        f"Licence: {video['license']}\n"
+        f"Credit: {video['credit']}\n"
+        f"Source URL: {video['url']}\n"
+    )
 
     body = {
         "snippet": {
-            "title": title[:100],
-            "description": "Automatically created video clip.",
+            "title": filename.stem[:100],
+            "description": description[:5000],
             "categoryId": "22"
         },
         "status": {
@@ -152,7 +186,7 @@ def upload_private(video_file):
     }
 
     media = MediaFileUpload(
-        str(video_file),
+        str(filename),
         mimetype="video/mp4",
         resumable=True
     )
@@ -163,31 +197,29 @@ def upload_private(video_file):
         media_body=media
     )
 
-    response = request.execute()
+    result = request.execute()
 
-    print("Uploaded privately:", response["id"])
+    print("Uploaded privately:", result["id"])
 
 
 def main():
-    videos = get_videos()
+    videos = search_videos()
 
     if not videos:
-        print("No videos found in this batch.")
+        print("No eligible videos found.")
         return
 
-    for video in videos:
-        video_id = video["id"]
+    for number, video in enumerate(videos, 1):
+        print("Processing:", video["title"])
 
-        print("Processing:", video_id)
+        source = download_video(video, number)
 
-        video_file = download_video(video_id)
-
-        clips = create_clips(video_file, video_id)
+        clips = create_clips(source, number)
 
         for clip in clips:
-            upload_private(clip)
+            upload_private(clip, video)
 
-    print("BATCH COMPLETE!")
+    print("ALL DONE!")
 
 
 if __name__ == "__main__":
