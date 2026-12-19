@@ -95,9 +95,10 @@ def search_videos():
 
             license_clean = license_name.strip().lower()
 
-            if license_clean not in valid_licenses:
+                        if license_clean not in valid_licenses:
                 continue
-                        url = info.get("url", "")
+
+            url = info.get("url", "")
             print("VIDEO URL:", url)
 
             extension = Path(urlparse(url).path).suffix.lower()
