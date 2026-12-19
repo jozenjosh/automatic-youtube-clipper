@@ -68,7 +68,7 @@ def search_videos():
         "public domain"
     ]
 
-    for resulPath results:
+    for result in results:
         title = result["title"]
 
         params = {
