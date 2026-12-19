@@ -1,113 +1,194 @@
 import os
 import re
 import json
-import time
-import requests
+import subprocess
+from pathlib import Path
 
-API_KEY = os.getenv("CLIPSDK_API_KEY")
-VIDEO_URL = os.getenv("VIDEO_URL")
+import yt_dlp
+import whisper
 
-if not API_KEY:
-    raise ValueError("Missing CLIPSDK_API_KEY secret")
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
 
-if not VIDEO_URL:
-    raise ValueError("Please provide a YouTube video URL")
+# SETTINGS
+SOURCE_CHANNEL = "@MrBeast"
+START_INDEX = int(os.getenv("START_INDEX", "1"))
+MAX_VIDEOS = int(os.getenv("MAX_VIDEOS", "1"))
+CLIPS_PER_VIDEO = 5
 
-os.makedirs("downloads", exist_ok=True)
+DOWNLOADS = Path("downloads")
+DOWNLOADS.mkdir(exist_ok=True)
 
-headers = {
-    "Authorization": f"Bearer {API_KEY}",
-    "Content-Type": "application/json"
-}
-
-payload = {
-    "video_url": VIDEO_URL,
-    "clips": 5,
-    "min_seconds": 20,
-    "max_seconds": 60,
-    "aspect": "9:16",
-    "reframe": "auto",
-    "captions": "bold",
-    "hook": True
-}
-
-print("Starting automatic clipping...")
-
-response = requests.post(
-    "https://api.clipsdk.com/v1/clips?wait=300",
-    headers=headers,
-    json=payload,
-    timeout=360
+# GOOGLE YOUTUBE AUTHENTICATION
+credentials = Credentials(
+    token=None,
+    refresh_token=os.environ["GOOGLE_REFRESH_TOKEN"],
+    token_uri="https://oauth2.googleapis.com/token",
+    client_id=os.environ["GOOGLE_CLIENT_ID"],
+    client_secret=os.environ["GOOGLE_CLIENT_SECRET"],
+    scopes=["https://www.googleapis.com/auth/youtube.upload"]
 )
 
-response.raise_for_status()
+youtube = build("youtube", "v3", credentials=credentials)
 
-data = response.json()
-job = data.get("job", data)
+print("Loading Whisper speech recognition...")
+model = whisper.load_model("base")
 
-while job.get("status") in ["queued", "running"]:
-    print("Clipping in progress...")
-    time.sleep(10)
 
-    job_id = job.get("id")
+def get_videos():
+    channel_url = f"https://www.youtube.com/{SOURCE_CHANNEL}/videos"
 
-    if not job_id:
-        raise RuntimeError("Missing job ID")
+    options = {
+        "extract_flat": True,
+        "quiet": True,
+        "ignoreerrors": True
+    }
 
-    result = requests.get(
-        f"https://api.clipsdk.com/v1/jobs/{job_id}?wait=60",
-        headers=headers,
-        timeout=90
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(channel_url, download=False)
+
+    entries = info.get("entries", [])
+
+    videos = [
+        entry for entry in entries
+        if entry and entry.get("id")
+    ]
+
+    start = START_INDEX - 1
+
+    return videos[start:start + MAX_VIDEOS]
+
+
+def download_video(video_id):
+    url = f"https://www.youtube.com/watch?v={video_id}"
+
+    options = {
+        "format": "best[ext=mp4]/best",
+        "outtmpl": str(DOWNLOADS / f"{video_id}.%(ext)s"),
+        "merge_output_format": "mp4",
+        "quiet": True
+    }
+
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(url, download=True)
+        filename = Path(ydl.prepare_filename(info))
+
+    mp4_file = filename.with_suffix(".mp4")
+
+    if mp4_file.exists():
+        return mp4_file
+
+    if filename.exists():
+        return filename
+
+    raise FileNotFoundError("Downloaded video not found")
+
+
+def create_clips(video_file, video_id):
+    print("Transcribing video...")
+
+    result = model.transcribe(str(video_file))
+    segments = result["segments"]
+
+    duration = result["segments"][-1]["end"]
+
+    candidates = []
+
+    for segment in segments:
+        start = max(0, segment["start"] - 10)
+        end = min(duration, start + 45)
+
+        if end - start >= 20:
+            text = segment["text"].strip()
+
+            candidates.append({
+                "start": start,
+                "end": end,
+                "text": text
+            })
+
+    candidates = candidates[:CLIPS_PER_VIDEO]
+
+    created = []
+
+    for number, clip in enumerate(candidates, 1):
+        output = DOWNLOADS / f"{video_id}_clip_{number}.mp4"
+
+        command = [
+            "ffmpeg",
+            "-y",
+            "-ss", str(clip["start"]),
+            "-i", str(video_file),
+            "-t", str(clip["end"] - clip["start"]),
+            "-vf",
+            "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-c:a", "aac",
+            "-b:a", "128k",
+            str(output)
+        ]
+
+        subprocess.run(command, check=True)
+
+        created.append(output)
+
+    return created
+
+
+def upload_private(video_file):
+    title = video_file.stem.replace("_", " ")
+
+    body = {
+        "snippet": {
+            "title": title[:100],
+            "description": "Automatically created video clip.",
+            "categoryId": "22"
+        },
+        "status": {
+            "privacyStatus": "private"
+        }
+    }
+
+    media = MediaFileUpload(
+        str(video_file),
+        mimetype="video/mp4",
+        resumable=True
     )
 
-    result.raise_for_status()
-    job = result.json().get("job", result.json())
-
-if job.get("status") != "succeeded":
-    raise RuntimeError(
-        f"Clipping failed: {json.dumps(job.get('error'))}"
+    request = youtube.videos().insert(
+        part="snippet,status",
+        body=body,
+        media_body=media
     )
 
-clips = job.get("result", {}).get("clips", [])
+    response = request.execute()
 
-if not clips:
-    raise RuntimeError("No clips were returned")
+    print("Uploaded privately:", response["id"])
 
-metadata = []
 
-for clip in clips:
-    rank = clip.get("rank", 0)
-    title = clip.get("title", f"clip_{rank}")
+def main():
+    videos = get_videos()
 
-    safe_title = re.sub(
-        r"[^a-zA-Z0-9_-]",
-        "_",
-        title
-    )[:60]
+    if not videos:
+        print("No videos found in this batch.")
+        return
 
-    filename = f"downloads/clip_{rank}_{safe_title}.mp4"
+    for video in videos:
+        video_id = video["id"]
 
-    print(f"Downloading clip {rank}: {title}")
+        print("Processing:", video_id)
 
-    video = requests.get(
-        clip["video"],
-        timeout=180
-    )
+        video_file = download_video(video_id)
 
-    video.raise_for_status()
+        clips = create_clips(video_file, video_id)
 
-    with open(filename, "wb") as file:
-        file.write(video.content)
+        for clip in clips:
+            upload_private(clip)
 
-    metadata.append({
-        "rank": rank,
-        "title": title,
-        "score": clip.get("score"),
-        "caption": clip.get("post_caption"),
-        "video_file": filename
-    })
+    print("BATCH COMPLETE!")
 
-with open("downloads/clip_details.json", "w") as file:
-    json.dump(metadata, file, indent=4)
 
-print(f"SUCCESS! Downloaded {len(clips)} clips.")
+if __name__ == "__main__":
+    main()
