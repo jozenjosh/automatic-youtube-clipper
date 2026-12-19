@@ -20,6 +20,9 @@ DOWNLOADS = Path("downloads")
 DOWNLOADS.mkdir(exist_ok=True)
 
 API = "https://commons.wikimedia.org/w/api.php"
+HEADERS = {
+    "User-Agent": "AutomaticYouTubeClipper/1.0 (educational project)"
+}
 
 # YOUTUBE AUTHENTICATION
 credentials = Credentials(
