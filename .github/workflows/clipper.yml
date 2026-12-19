@@ -3,10 +3,10 @@ name: Automatic YouTube Clipper
 on:
   workflow_dispatch:
     inputs:
-      start_index:
-        description: "Video number to start from"
+      search_term:
+        description: "Type of reusable videos to find"
         required: true
-        default: "1"
+        default: "nature"
         type: string
       max_videos:
         description: "Number of videos to process"
@@ -40,8 +40,7 @@ jobs:
 
       - name: Generate and upload clips
         env:
-          SOURCE_CHANNEL: "@MrBeast"
-          START_INDEX: ${{ inputs.start_index }}
+          SEARCH_TERM: ${{ inputs.search_term }}
           MAX_VIDEOS: ${{ inputs.max_videos }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
