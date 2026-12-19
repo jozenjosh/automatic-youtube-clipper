@@ -97,7 +97,6 @@ def search_videos():
 
             if license_clean not in valid_licenses:
                 continue
-
                         url = info.get("url", "")
             print("VIDEO URL:", url)
 
