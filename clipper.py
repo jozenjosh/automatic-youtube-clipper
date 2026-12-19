@@ -79,11 +79,13 @@ def search_videos():
             ).get("value", "")
 
             allowed = [
-                "CC0",
-                "CC BY",
-                "CC BY-SA",
-                "Public domain"
-            ]
+    "CC0",
+    "CC BY 4.0",
+    "CC BY 3.0",
+    "CC BY-SA 4.0",
+    "CC BY-SA 3.0",
+    "Public domain"
+]
 
             if not any(x.lower() in license_name.lower()
                        for x in allowed):
@@ -223,4 +225,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main()("Proce
