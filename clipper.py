@@ -90,6 +90,7 @@ def search_videos():
             license_name = metadata.get(
                 "LicenseShortName", {}
             ).get("value", "")
+            print("Checking licence:", title, "|", license_name)
 
             license_clean = license_name.strip().lower()
 
