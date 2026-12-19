@@ -98,6 +98,7 @@ def search_videos():
                 continue
 
             url = info.get("url", "")
+            print("VIDEO URL:", url)
 
             if not url.lower().endswith(
                 (".mp4", ".webm", ".ogv", ".mov")
