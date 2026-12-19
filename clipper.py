@@ -87,9 +87,19 @@ def search_videos():
     "Public domain"
 ]
 
-            if not any(x.lower() in license_name.lower()
-                       for x in allowed):
-                continue
+            license_clean = license_name.strip().lower()
+
+valid_licenses = [
+    "cc0",
+    "cc by 4.0",
+    "cc by 3.0",
+    "cc by-sa 4.0",
+    "cc by-sa 3.0",
+    "public domain"
+]
+
+if license_clean not in valid_licenses:
+    continue
 
             url = info.get("url", "")
 
