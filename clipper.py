@@ -98,13 +98,13 @@ def search_videos():
             if license_clean not in valid_licenses:
                 continue
 
-            url = info.get("url", "")
+                        url = info.get("url", "")
             print("VIDEO URL:", url)
 
             extension = Path(urlparse(url).path).suffix.lower()
 
-if extension not in (".mp4", ".webm", ".ogv", ".mov"):
-    continue
+            if extension not in (".mp4", ".webm", ".ogv", ".mov"):
+                continue
 
             videos.append({
                 "title": title,
