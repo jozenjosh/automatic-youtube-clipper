@@ -172,14 +172,14 @@ def create_clips(video_file, number):
             subtitle_end = min(end - start, segment["end"] - start)
 
             subtitles.append(
-                f"{len(subtitles)+1}\\n"
+                f"{len(subtitles)+1}\n"
                 f"{format_srt_time(subtitle_start)} --> "
-                f"{format_srt_time(subtitle_end)}\\n"
-                f"{segment['text'].strip()}\\n"
+                f"{format_srt_time(subtitle_end)}\n"
+                f"{segment['text'].strip()}\n"
             )
 
         with open(subtitle_file, "w", encoding="utf-8") as file:
-            file.write("\\n".join(subtitles))
+            file.write("\n".join(subtitles))
 
         command = [
             "ffmpeg", "-y",
