@@ -77,7 +77,7 @@ def search_videos():
             "format": "json"
         }
 
-        data = requests.get(API, params=params, timeout=60)
+        data = requests.get(API, params=params, headers=HEADERS, timeout=60)
         data.raise_for_status()
 
         pages = data.json()["query"]["pages"]
