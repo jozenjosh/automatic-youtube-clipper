@@ -129,24 +129,57 @@ def download_video(video, number):
     return filename
 
 
+def format_srt_time(seconds):
+    hours = int(seconds // 3600)
+    minutes = int((seconds % 3600) // 60)
+    seconds = seconds % 60
+
+    return f"{hours:02}:{minutes:02}:{seconds:06.3f}".replace(".", ",")
+
+
 def create_clips(video_file, number):
-    print("Transcribing video...")
+    print("Transcribing video and creating captions...")
 
     result = model.transcribe(str(video_file))
     segments = result["segments"]
 
-    duration = result["segments"][-1]["end"]
+    if not segments:
+        print("No speech detected. Skipping video.")
+        return []
 
+    duration = segments[-1]["end"]
     clips = []
 
+    clip_length = min(60, duration / CLIPS_PER_VIDEO)
+
     for i in range(CLIPS_PER_VIDEO):
-        start = i * (duration / CLIPS_PER_VIDEO)
-        end = min(start + 40, duration)
+        start = i * clip_length
+        end = min(start + clip_length, duration)
 
         if end - start < 15:
             continue
 
         output = DOWNLOADS / f"clip_{number}_{i+1}.mp4"
+        subtitle_file = DOWNLOADS / f"clip_{number}_{i+1}.srt"
+
+        subtitles = []
+
+        for segment in segments:
+            if segment["end"] <= start or segment["start"] >= end:
+                continue
+
+            subtitle_start = max(0, segment["start"] - start)
+            subtitle_end = min(end - start, segment["end"] - start)
+
+            subtitles.append(
+                f"{len(subtitles)+1}\\n"
+                f"{format_srt_time(subtitle_start)} --> "
+                f"{format_srt_time(subtitle_end)}\\n"
+                f"{segment['text'].strip()}\\n"
+            )
+
+        with open(subtitle_file, "w", encoding="utf-8") as file:
+            file.write("\\n".join(subtitles))
 
         command = [
             "ffmpeg", "-y",
@@ -154,7 +187,8 @@ def create_clips(video_file, number):
             "-i", str(video_file),
             "-t", str(end - start),
             "-vf",
-            "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+            f"scale=1080:1920:force_original_aspect_ratio=increase,"
+            f"crop=1080:1920,subtitles={subtitle_file}",
             "-c:v", "libx264",
             "-preset", "ultrafast",
             "-c:a", "aac",
@@ -162,7 +196,6 @@ def create_clips(video_file, number):
         ]
 
         subprocess.run(command, check=True)
-
         clips.append(output)
 
     return clips
