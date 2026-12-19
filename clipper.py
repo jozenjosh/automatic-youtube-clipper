@@ -4,6 +4,7 @@ import json
 import requests
 import subprocess
 from pathlib import Path
+from urllib.parse import urlparse
 
 import whisper
 
@@ -67,7 +68,7 @@ def search_videos():
         "public domain"
     ]
 
-    for result in results:
+    for resulPath results:
         title = result["title"]
 
         params = {
@@ -100,10 +101,10 @@ def search_videos():
             url = info.get("url", "")
             print("VIDEO URL:", url)
 
-            if not url.lower().endswith(
-                (".mp4", ".webm", ".ogv", ".mov")
-            ):
-                continue
+            extension = Path(urlparse(url).path).suffix.lower()
+
+if extension not in (".mp4", ".webm", ".ogv", ".mov"):
+    continue
 
             videos.append({
                 "title": title,
