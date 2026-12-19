@@ -51,8 +51,17 @@ def search_videos():
     response.raise_for_status()
 
     results = response.json()["query"]["search"]
-
     videos = []
+
+    valid_licenses = [
+        "cc0",
+        "cc0 1.0",
+        "cc by 4.0",
+        "cc by 3.0",
+        "cc by-sa 4.0",
+        "cc by-sa 3.0",
+        "public domain"
+    ]
 
     for result in results:
         title = result["title"]
@@ -78,28 +87,10 @@ def search_videos():
                 "LicenseShortName", {}
             ).get("value", "")
 
-            allowed = [
-    "CC0",
-    "CC BY 4.0",
-    "CC BY 3.0",
-    "CC BY-SA 4.0",
-    "CC BY-SA 3.0",
-    "Public domain"
-]
-
             license_clean = license_name.strip().lower()
 
-valid_licenses = [
-    "cc0",
-    "cc by 4.0",
-    "cc by 3.0",
-    "cc by-sa 4.0",
-    "cc by-sa 3.0",
-    "public domain"
-]
-
-if license_clean not in valid_licenses:
-    continue
+            if license_clean not in valid_licenses:
+                continue
 
             url = info.get("url", "")
 
