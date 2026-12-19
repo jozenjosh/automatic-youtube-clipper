@@ -53,9 +53,9 @@ def search_videos():
     response = requests.get(API, params=params, headers=HEADERS, timeout=60)
     response.raise_for_status()
 
-    print("Wikimedia response:", response.text[:1000])
+print("Wikimedia response:", response.text[:1000])
 results = response.json()["query"]["search"]
-    videos = []
+videos = []
 
     valid_licenses = [
         "cc0",
