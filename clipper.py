@@ -1,14 +1,17 @@
 import os
+import re
+import time
 import requests
 import subprocess
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote
 
 import whisper
 
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
+
 
 # SETTINGS
 SEARCH_TERM = os.getenv("SEARCH_TERM", "nature")
@@ -18,11 +21,21 @@ CLIPS_PER_VIDEO = 5
 DOWNLOADS = Path("downloads")
 DOWNLOADS.mkdir(exist_ok=True)
 
-API = "https://commons.wikimedia.org/w/api.php"
+ARCHIVE_API = "https://archive.org/advancedsearch.php"
 
 HEADERS = {
     "User-Agent": "AutomaticYouTubeClipper/1.0"
 }
+
+VALID_LICENSES = [
+    "creativecommons.org/publicdomain/zero/1.0",
+    "creativecommons.org/licenses/by/4.0",
+    "creativecommons.org/licenses/by/3.0",
+    "creativecommons.org/licenses/by-sa/4.0",
+    "creativecommons.org/licenses/by-sa/3.0",
+    "creativecommons.org/publicdomain/mark/1.0"
+]
+
 
 # YOUTUBE AUTHENTICATION
 credentials = Credentials(
@@ -36,139 +49,169 @@ credentials = Credentials(
 
 youtube = build("youtube", "v3", credentials=credentials)
 
-print("Loading Whisper...")
-model = whisper.load_model("base")
-
 
 def search_videos():
 
-    import time
+    print("Searching Internet Archive...")
 
     params = {
-        "action": "query",
-        "list": "search",
-        "srsearch": f"filemime:video {SEARCH_TERM}",
-        "srnamespace": 6,
-        "srlimit": MAX_VIDEOS,
-        "format": "json"
+        "q": f"mediatype:movies AND title:({SEARCH_TERM})",
+        "fl[]": ["identifier", "title"],
+        "rows": 50,
+        "page": 1,
+        "output": "json",
+        "sort[]": "downloads desc"
     }
 
-    for attempt in range(5):
+    response = requests.get(
+        ARCHIVE_API,
+        params=params,
+        headers=HEADERS,
+        timeout=90
+    )
 
-        response = requests.get(
-            API,
-            params=params,
-            headers=HEADERS,
-            timeout=60
-        )
+    response.raise_for_status()
 
-        response.raise_for_status()
-        data = response.json()
+    results = response.json().get(
+        "response", {}
+    ).get("docs", [])
 
-        if "query" in data:
-            break
-
-        print("Wikimedia busy. Retrying...")
-        time.sleep(15)
-
-    else:
-        print("Wikimedia search failed after 5 attempts.")
-        return []
-
-    results = data["query"].get("search", [])
     videos = []
 
-    valid_licenses = [
-        "cc0",
-        "cc by 4.0",
-        "cc by 3.0",
-        "cc by-sa 4.0",
-        "cc by-sa 3.0",
-        "public domain"
-    ]
+    for item in results:
 
-    for result in results:
+        identifier = item.get("identifier")
 
-        title = result["title"]
+        if not identifier:
+            continue
 
-        params = {
-            "action": "query",
-            "titles": title,
-            "prop": "imageinfo",
-            "iiprop": "url|extmetadata",
-            "format": "json"
-        }
+        print("Checking:", item.get("title", identifier))
+
+        metadata_url = (
+            f"https://archive.org/metadata/{quote(identifier)}"
+        )
 
         response = requests.get(
-            API,
-            params=params,
+            metadata_url,
             headers=HEADERS,
-            timeout=60
+            timeout=90
         )
 
         response.raise_for_status()
-        pages = response.json()["query"]["pages"]
 
-        for page in pages.values():
+        metadata = response.json()
+        details = metadata.get("metadata", {})
 
-            info = page.get("imageinfo", [{}])[0]
-            metadata = info.get("extmetadata", {})
+        license_url = str(
+            details.get("licenseurl", "")
+        ).lower()
 
-            license_name = metadata.get(
-                "LicenseShortName", {}
-            ).get("value", "")
+        if not any(
+            license in license_url
+            for license in VALID_LICENSES
+        ):
+            print("Skipped: licence not approved.")
+            continue
 
-            print("Checking licence:", title, license_name)
+        files = metadata.get("files", [])
 
-            if license_name.strip().lower() not in valid_licenses:
+        video_file = None
+
+        for file in files:
+
+            name = file.get("name", "")
+            extension = Path(name).suffix.lower()
+
+            if extension not in (".mp4", ".webm", ".mov"):
                 continue
 
-            url = info.get("url", "")
-            extension = Path(urlparse(url).path).suffix.lower()
-
-            if extension not in (".mp4", ".webm", ".ogv", ".mov"):
+            if file.get("private") == "true":
                 continue
 
-            videos.append({
-                "title": title,
-                "url": url,
-                "license": license_name,
-                "artist": metadata.get("Artist", {}).get("value", "Unknown"),
-                "credit": metadata.get("Credit", {}).get("value", "")
-            })
+            try:
+                size = int(file.get("size", 0))
+            except (TypeError, ValueError):
+                continue
+
+            if size <= 0 or size > 500_000_000:
+                continue
+
+            if extension == ".mp4":
+                video_file = file
+                break
+
+            if video_file is None:
+                video_file = file
+
+        if not video_file:
+            print("Skipped: no suitable video file.")
+            continue
+
+        videos.append({
+            "title": details.get(
+                "title", item.get("title", identifier)
+            ),
+            "identifier": identifier,
+            "filename": video_file["name"],
+            "license": license_url,
+            "artist": details.get(
+                "creator", "Unknown"
+            )
+        })
+
+        if len(videos) >= MAX_VIDEOS:
+            break
 
     return videos
 
 
 def download_video(video, number):
 
-    import time
+    filename = DOWNLOADS / (
+        f"source_{number}"
+        f"{Path(video['filename']).suffix.lower()}"
+    )
 
-    filename = DOWNLOADS / f"source_{number}.mp4"
+    url = (
+        f"https://archive.org/download/"
+        f"{quote(video['identifier'], safe='')}/"
+        f"{quote(video['filename'], safe='/')}"
+    )
+
+    print("Downloading:", video["title"])
 
     for attempt in range(5):
 
-        response = requests.get(
-            video["url"],
-            headers=HEADERS,
-            timeout=300
-        )
+        try:
+            with requests.get(
+                url,
+                headers=HEADERS,
+                timeout=300,
+                stream=True
+            ) as response:
 
-        if response.status_code == 200:
-            with open(filename, "wb") as file:
-                file.write(response.content)
+                response.raise_for_status()
 
-            return filename
+                with open(filename, "wb") as file:
+                    for chunk in response.iter_content(
+                        chunk_size=1024 * 1024
+                    ):
+                        if chunk:
+                            file.write(chunk)
 
-        print("Download limited. Waiting before retry...")
-        time.sleep(30 * (attempt + 1))
+            if filename.exists() and filename.stat().st_size > 0:
+                return filename
 
-    response.raise_for_status()
+        except requests.RequestException as error:
 
-    with open(filename, "wb") as file:
-        file.write(response.content)
+            print("Download error:", error)
 
-    return filename
+            if filename.exists():
+                filename.unlink()
+
+            time.sleep(20 * (attempt + 1))
+
+    raise RuntimeError("Video download failed after 5 attempts.")
 
 
 def get_duration(video_file):
@@ -195,7 +238,10 @@ def format_srt_time(seconds):
     minutes = int((seconds % 3600) // 60)
     seconds = seconds % 60
 
-    return f"{hours:02}:{minutes:02}:{seconds:06.3f}".replace(".", ",")
+    return (
+        f"{hours:02}:{minutes:02}:{seconds:06.3f}"
+        .replace(".", ",")
+    )
 
 
 def create_clips(video_file, number):
@@ -203,6 +249,7 @@ def create_clips(video_file, number):
     print("Transcribing video...")
 
     result = model.transcribe(str(video_file))
+
     segments = result["segments"]
 
     duration = get_duration(video_file)
@@ -220,16 +267,25 @@ def create_clips(video_file, number):
             continue
 
         output = DOWNLOADS / f"clip_{number}_{i+1}.mp4"
-        subtitle_file = DOWNLOADS / f"clip_{number}_{i+1}.srt"
+
+        subtitle_file = DOWNLOADS / (
+            f"clip_{number}_{i+1}.srt"
+        )
 
         subtitles = []
 
         for segment in segments:
 
-            if segment["end"] <= start or segment["start"] >= end:
+            if (
+                segment["end"] <= start
+                or segment["start"] >= end
+            ):
                 continue
 
-            subtitle_start = max(0, segment["start"] - start)
+            subtitle_start = max(
+                0, segment["start"] - start
+            )
+
             subtitle_end = min(
                 end - start,
                 segment["end"] - start
@@ -242,17 +298,31 @@ def create_clips(video_file, number):
                 f"{segment['text'].strip()}\n"
             )
 
-        with open(subtitle_file, "w", encoding="utf-8") as file:
+        with open(
+            subtitle_file,
+            "w",
+            encoding="utf-8"
+        ) as file:
+
             file.write("\n".join(subtitles))
 
+        subtitle_path = str(
+            subtitle_file.resolve()
+        ).replace("\\", "/").replace(":", "\\:")
+
         command = [
-            "ffmpeg", "-y",
+            "ffmpeg",
+            "-y",
             "-ss", str(start),
             "-i", str(video_file),
             "-t", str(end - start),
             "-vf",
-            f"scale=1080:1920:force_original_aspect_ratio=increase,"
-            f"crop=1080:1920,subtitles={subtitle_file}",
+            (
+                "scale=1080:1920:"
+                "force_original_aspect_ratio=increase,"
+                "crop=1080:1920,"
+                f"subtitles='{subtitle_path}'"
+            ),
             "-c:v", "libx264",
             "-preset", "ultrafast",
             "-c:a", "aac",
@@ -274,8 +344,8 @@ def upload_private(filename, video):
         f"Source: {video['title']}\n"
         f"Creator: {video['artist']}\n"
         f"Licence: {video['license']}\n"
-        f"Credit: {video['credit']}\n"
-        f"Source URL: {video['url']}\n"
+        f"Source: https://archive.org/details/"
+        f"{video['identifier']}\n"
     )
 
     body = {
@@ -303,7 +373,10 @@ def upload_private(filename, video):
 
     result = request.execute()
 
-    print("Uploaded privately:", result["id"])
+    print(
+        "Uploaded privately:",
+        result["id"]
+    )
 
 
 def main():
@@ -311,8 +384,12 @@ def main():
     videos = search_videos()
 
     if not videos:
-        print("No eligible videos found.")
+        print("No eligible licensed videos found.")
         return
+
+    print("Loading Whisper...")
+    global model
+    model = whisper.load_model("base")
 
     for number, video in enumerate(videos, 1):
 
