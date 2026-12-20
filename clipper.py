@@ -126,7 +126,9 @@ def download_video(video, number):
     filename = DOWNLOADS / f"source_{number}.mp4"
 
     response = requests.get(
-        video["url"], timeout=300
+        video["url"],
+        headers=HEADERS,
+        timeout=300
     )
     response.raise_for_status()
 
