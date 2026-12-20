@@ -56,15 +56,14 @@ def search_videos():
     )
     response.raise_for_status()
 
-    data = response.json()
+        data = response.json()
 
-if "query" not in data:
-    print("Wikimedia API error:", data)
-    return []
+    if "query" not in data:
+        print("Wikimedia API error:", data)
+        return []
 
-results = data["query"].get("search", [])
+    results = data["query"].get("search", [])
     videos = []
-
     valid_licenses = [
         "cc0",
         "cc by 4.0",
