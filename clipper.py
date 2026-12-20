@@ -54,9 +54,9 @@ def search_videos():
     response = requests.get(
         API, params=params, headers=HEADERS, timeout=60
     )
-    response.raise_for_status()
+        response.raise_for_status()
 
-        data = response.json()
+    data = response.json()
 
     if "query" not in data:
         print("Wikimedia API error:", data)
