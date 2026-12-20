@@ -244,27 +244,105 @@ def format_srt_time(seconds):
     )
 
 
+def score_moment(text, duration):
+    words = re.findall(r"\b\w+\b", text.lower())
+
+    if not words:
+        return 0
+
+    keywords = [
+        "wow", "amazing", "crazy", "unbelievable",
+        "incredible", "secret", "mistake", "never",
+        "best", "worst", "surprise", "danger",
+        "problem", "finally", "discover", "found",
+        "win", "won", "lose", "lost", "shocking",
+        "important", " unbelievable"
+    ]
+
+    keyword_score = sum(
+        1 for word in keywords
+        if word.strip() in words
+    )
+
+    speech_rate = len(words) / max(duration, 1)
+
+    unique_ratio = len(set(words)) / max(len(words), 1)
+
+    excitement = text.count("!") + text.count("?")
+
+    return (
+        speech_rate * 3
+        + keyword_score * 2
+        + excitement
+        + unique_ratio
+    )
+
+
 def create_clips(video_file, number):
 
     print("Transcribing video...")
 
     result = model.transcribe(str(video_file))
-
     segments = result["segments"]
 
     duration = get_duration(video_file)
 
+    if duration < 15:
+        print("Video is too short.")
+        return []
+
+    clip_length = min(
+        60,
+        max(15, duration / CLIPS_PER_VIDEO)
+    )
+
+    candidates = []
+    step = max(5, clip_length / 4)
+
+    start = 0
+
+    while start + clip_length <= duration:
+
+        end = start + clip_length
+
+        text = " ".join(
+            segment["text"].strip()
+            for segment in segments
+            if segment["end"] > start
+            and segment["start"] < end
+        )
+
+        score = score_moment(text, clip_length)
+
+        candidates.append((score, start, end))
+
+        start += step
+
+    if not candidates:
+        candidates.append((0, 0, duration))
+
+    candidates.sort(reverse=True)
+
+    selected = []
+
+    for score, start, end in candidates:
+
+        overlaps = any(
+            start < old_end and end > old_start
+            for old_start, old_end in selected
+        )
+
+        if not overlaps:
+            selected.append((start, end))
+
+        if len(selected) >= CLIPS_PER_VIDEO:
+            break
+
+    selected.sort()
+
     clips = []
 
-    clip_length = min(60, duration / CLIPS_PER_VIDEO)
-
-    for i in range(CLIPS_PER_VIDEO):
-
-        start = i * clip_length
-        end = min(start + clip_length, duration)
-
-        if end - start < 15:
-            continue
+    for i, (start, end) in enumerate(selected):
 
         output = DOWNLOADS / f"clip_{number}_{i+1}.mp4"
 
