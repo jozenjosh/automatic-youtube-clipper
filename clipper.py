@@ -41,7 +41,6 @@ model = whisper.load_model("base")
 
 
 def search_videos():
-
     params = {
         "action": "query",
         "list": "search",
@@ -54,7 +53,7 @@ def search_videos():
     response = requests.get(
         API, params=params, headers=HEADERS, timeout=60
     )
-        response.raise_for_status()
+    response.raise_for_status()
 
     data = response.json()
 
@@ -64,6 +63,7 @@ def search_videos():
 
     results = data["query"].get("search", [])
     videos = []
+
     valid_licenses = [
         "cc0",
         "cc by 4.0",
@@ -74,7 +74,6 @@ def search_videos():
     ]
 
     for result in results:
-
         title = result["title"]
 
         params = {
@@ -85,15 +84,14 @@ def search_videos():
             "format": "json"
         }
 
-        data = requests.get(
+        response = requests.get(
             API, params=params, headers=HEADERS, timeout=60
         )
-        data.raise_for_status()
+        response.raise_for_status()
 
-        pages = data.json()["query"]["pages"]
+        pages = response.json()["query"]["pages"]
 
         for page in pages.values():
-
             info = page.get("imageinfo", [{}])[0]
             metadata = info.get("extmetadata", {})
 
@@ -103,32 +101,21 @@ def search_videos():
 
             print("Checking licence:", title, license_name)
 
-            license_clean = license_name.strip().lower()
-
-            if license_clean not in valid_licenses:
+            if license_name.strip().lower() not in valid_licenses:
                 continue
 
             url = info.get("url", "")
+            extension = Path(urlparse(url).path).suffix.lower()
 
-            extension = Path(
-                urlparse(url).path
-            ).suffix.lower()
-
-            if extension not in (
-                ".mp4", ".webm", ".ogv", ".mov"
-            ):
+            if extension not in (".mp4", ".webm", ".ogv", ".mov"):
                 continue
 
             videos.append({
                 "title": title,
                 "url": url,
                 "license": license_name,
-                "artist": metadata.get(
-                    "Artist", {}
-                ).get("value", "Unknown"),
-                "credit": metadata.get(
-                    "Credit", {}
-                ).get("value", "")
+                "artist": metadata.get("Artist", {}).get("value", "Unknown"),
+                "credit": metadata.get("Credit", {}).get("value", "")
             })
 
     return videos
