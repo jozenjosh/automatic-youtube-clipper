@@ -142,13 +142,27 @@ def search_videos():
 
 def download_video(video, number):
 
+    import time
+
     filename = DOWNLOADS / f"source_{number}.mp4"
 
-    response = requests.get(
-        video["url"],
-        headers=HEADERS,
-        timeout=300
-    )
+    for attempt in range(5):
+
+        response = requests.get(
+            video["url"],
+            headers=HEADERS,
+            timeout=300
+        )
+
+        if response.status_code == 200:
+            with open(filename, "wb") as file:
+                file.write(response.content)
+
+            return filename
+
+        print("Download limited. Waiting before retry...")
+        time.sleep(30 * (attempt + 1))
+
     response.raise_for_status()
 
     with open(filename, "wb") as file:
