@@ -41,6 +41,9 @@ model = whisper.load_model("base")
 
 
 def search_videos():
+
+    import time
+
     params = {
         "action": "query",
         "list": "search",
@@ -50,15 +53,26 @@ def search_videos():
         "format": "json"
     }
 
-    response = requests.get(
-        API, params=params, headers=HEADERS, timeout=60
-    )
-    response.raise_for_status()
+    for attempt in range(5):
 
-    data = response.json()
+        response = requests.get(
+            API,
+            params=params,
+            headers=HEADERS,
+            timeout=60
+        )
 
-    if "query" not in data:
-        print("Wikimedia API error:", data)
+        response.raise_for_status()
+        data = response.json()
+
+        if "query" in data:
+            break
+
+        print("Wikimedia busy. Retrying...")
+        time.sleep(15)
+
+    else:
+        print("Wikimedia search failed after 5 attempts.")
         return []
 
     results = data["query"].get("search", [])
@@ -74,6 +88,7 @@ def search_videos():
     ]
 
     for result in results:
+
         title = result["title"]
 
         params = {
@@ -85,13 +100,17 @@ def search_videos():
         }
 
         response = requests.get(
-            API, params=params, headers=HEADERS, timeout=60
+            API,
+            params=params,
+            headers=HEADERS,
+            timeout=60
         )
-        response.raise_for_status()
 
+        response.raise_for_status()
         pages = response.json()["query"]["pages"]
 
         for page in pages.values():
+
             info = page.get("imageinfo", [{}])[0]
             metadata = info.get("extmetadata", {})
 
