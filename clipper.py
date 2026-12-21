@@ -508,18 +508,6 @@ def upload_private(filename, video):
 
     print("Video uploaded privately:", video_id)
 
-    # Upload custom thumbnail
-    thumbnail_media = MediaFileUpload(
-        str(thumbnail),
-        mimetype="image/jpeg"
-    )
-
-    youtube.thumbnails().set(
-        videoId=video_id,
-        media_body=thumbnail_media
-    ).execute()
-
-    print("Thumbnail uploaded successfully!")
 
 
 def main():
