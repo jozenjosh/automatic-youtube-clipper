@@ -417,17 +417,16 @@ def create_clips(video_file, number):
 
 
 def upload_private(filename, video):
+def upload_private(filename, video):
 
+    print("Preparing video:", filename)
+
+    # Read subtitles
     subtitle_file = filename.with_suffix(".srt")
-
     spoken_text = ""
 
     if subtitle_file.exists():
-        with open(
-            subtitle_file,
-            "r",
-            encoding="utf-8"
-        ) as file:
+        with open(subtitle_file, "r", encoding="utf-8") as file:
             spoken_text = file.read()
 
     spoken_text = re.sub(
@@ -436,12 +435,9 @@ def upload_private(filename, video):
         spoken_text
     )
 
-    spoken_text = re.sub(
-        r"\s+",
-        " ",
-        spoken_text
-    ).strip()
+    spoken_text = re.sub(r"\s+", " ", spoken_text).strip()
 
+    # Generate title
     words = spoken_text.split()
 
     if words:
@@ -452,9 +448,10 @@ def upload_private(filename, video):
 
     title = title[:90]
 
+    # Generate description
     description = (
         f"{title}\n\n"
-        f"Watch this interesting moment!\n\n"
+        "Watch this interesting moment!\n\n"
         f"Source: {video['title']}\n"
         f"Creator: {video['artist']}\n"
         f"Licence: {video['license']}\n"
@@ -463,6 +460,26 @@ def upload_private(filename, video):
         "#Shorts #Interesting #Videos"
     )
 
+    # Create thumbnail from video
+    thumbnail = filename.with_suffix(".jpg")
+
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-ss", "2",
+            "-i", str(filename),
+            "-frames:v", "1",
+            "-vf", "scale=1280:720",
+            "-q:v", "2",
+            str(thumbnail)
+        ],
+        check=True
+    )
+
+    print("Thumbnail created:", thumbnail)
+
+    # Prepare YouTube upload
     body = {
         "snippet": {
             "title": title,
@@ -488,12 +505,22 @@ def upload_private(filename, video):
 
     result = request.execute()
 
-    print(
-        "Uploaded privately:",
-        result["id"],
-        "Title:",
-        title
+    video_id = result["id"]
+
+    print("Video uploaded privately:", video_id)
+
+    # Upload custom thumbnail
+    thumbnail_media = MediaFileUpload(
+        str(thumbnail),
+        mimetype="image/jpeg"
     )
+
+    youtube.thumbnails().set(
+        videoId=video_id,
+        media_body=thumbnail_media
+    ).execute()
+
+    print("Thumbnail uploaded successfully!")
 
 
 def main():
