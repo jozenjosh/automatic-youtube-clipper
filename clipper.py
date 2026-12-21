@@ -417,7 +417,6 @@ def create_clips(video_file, number):
 
 
 def upload_private(filename, video):
-def upload_private(filename, video):
 
     print("Preparing video:", filename)
 
