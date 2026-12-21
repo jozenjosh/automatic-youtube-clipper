@@ -418,17 +418,54 @@ def create_clips(video_file, number):
 
 def upload_private(filename, video):
 
+    subtitle_file = filename.with_suffix(".srt")
+
+    spoken_text = ""
+
+    if subtitle_file.exists():
+        with open(
+            subtitle_file,
+            "r",
+            encoding="utf-8"
+        ) as file:
+            spoken_text = file.read()
+
+    spoken_text = re.sub(
+        r"\d+\s+\d{2}:\d{2}:\d{2},\d{3} --> \d{2}:\d{2}:\d{2},\d{3}",
+        "",
+        spoken_text
+    )
+
+    spoken_text = re.sub(
+        r"\s+",
+        " ",
+        spoken_text
+    ).strip()
+
+    words = spoken_text.split()
+
+    if words:
+        title = " ".join(words[:10]).strip(".,!?")
+        title = title.capitalize()
+    else:
+        title = "Interesting Moment"
+
+    title = title[:90]
+
     description = (
+        f"{title}\n\n"
+        f"Watch this interesting moment!\n\n"
         f"Source: {video['title']}\n"
         f"Creator: {video['artist']}\n"
         f"Licence: {video['license']}\n"
-        f"Source: https://archive.org/details/"
-        f"{video['identifier']}\n"
+        f"Original video: https://archive.org/details/"
+        f"{video['identifier']}\n\n"
+        "#Shorts #Interesting #Videos"
     )
 
     body = {
         "snippet": {
-            "title": filename.stem[:100],
+            "title": title,
             "description": description[:5000],
             "categoryId": "22"
         },
@@ -453,7 +490,9 @@ def upload_private(filename, video):
 
     print(
         "Uploaded privately:",
-        result["id"]
+        result["id"],
+        "Title:",
+        title
     )
 
 
